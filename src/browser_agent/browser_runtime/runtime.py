@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
+from ipaddress import IPv6Address
 from types import TracebackType
 from urllib.parse import urlparse
 
@@ -37,6 +39,7 @@ from .types import (
 logger = logging.getLogger(__name__)
 
 _MAX_EXPLICIT_WAIT_MS = 10_000
+_HOST_LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 
 
 def _invalid_argument(operation: str, message: str) -> BrowserRuntimeError:
@@ -50,7 +53,10 @@ def _invalid_argument(operation: str, message: str) -> BrowserRuntimeError:
 
 def _validate_url(url: str) -> None:
     """Validate the public navigation URL contract."""
-    if not isinstance(url, str) or not url or any(char.isspace() for char in url):
+    if not isinstance(url, str) or not url or any(
+        char.isspace() or ord(char) < 32 or char in "\x7f\\"
+        for char in url
+    ):
         raise _invalid_argument("navigate", "url must be a non-empty HTTP(S) URL")
 
     try:
@@ -64,8 +70,21 @@ def _validate_url(url: str) -> None:
         raise _invalid_argument(
             "navigate", "only http:// and https:// URLs are allowed"
         )
-    if hostname is None:
-        raise _invalid_argument("navigate", "url must include a valid host")
+    if hostname is None or "@" in parsed.netloc:
+        raise _invalid_argument("navigate", "url must have a host and no credentials")
+    try:
+        if parsed.netloc.startswith("["):
+            IPv6Address(hostname)
+            if not re.fullmatch(r"\[[^\]]+\](?::[0-9]+)?", parsed.netloc):
+                raise ValueError("invalid IPv6 authority")
+        else:
+            domain = hostname.encode("idna").decode("ascii").removesuffix(".")
+            if len(domain) > 253 or not all(
+                _HOST_LABEL.fullmatch(label) for label in domain.split(".")
+            ):
+                raise ValueError("invalid hostname")
+    except ValueError as exc:
+        raise _invalid_argument("navigate", "url must have a valid host") from exc
 
 
 class BrowserRuntime:
@@ -80,6 +99,8 @@ class BrowserRuntime:
         self.config = config or BrowserRuntimeConfig()
         self._state = BrowserRuntimeState.STOPPED
         self._playwright: Playwright | None = None
+        self._driver_start: asyncio.Task[Playwright] | None = None
+        self._driver_stop: asyncio.Task[None] | None = None
         self._browser: Browser | None = None
         self._context: BrowserContext | None = None
         self._page: Page | None = None
@@ -103,7 +124,7 @@ class BrowserRuntime:
         except Exception:
             if exc is None:
                 raise
-            logger.exception(
+            logger.error(
                 "Browser runtime cleanup failed while handling an exception"
             )
 
@@ -127,7 +148,7 @@ class BrowserRuntime:
             BrowserRuntimeError: If Chromium or a required resource cannot start.
             asyncio.CancelledError: If the calling task is cancelled.
         """
-        async with self._lifecycle_lock:
+        async with self._lifecycle_lock, self._action_lock:
             if self.is_ready:
                 return
             if self._state is BrowserRuntimeState.BROKEN:
@@ -141,45 +162,37 @@ class BrowserRuntime:
 
     async def _start_locked(self) -> None:
         if self._has_resources:
-            cleanup_error = await self._cleanup_resources()
-            if cleanup_error is not None:
-                raise BrowserRuntimeError(
-                    code=BrowserRuntimeErrorCode.BROWSER_START_FAILED,
-                    operation="start",
-                    message="stale browser resources could not be cleaned up",
-                    recoverable=True,
-                    cause=cleanup_error,
-                ) from cleanup_error
+            await self._stop_locked("start")
         self._state = BrowserRuntimeState.STARTING
         logger.info("Starting browser runtime")
         try:
-            self._playwright = await async_playwright().start()
-            self._browser = await self._playwright.chromium.launch(
-                headless=self.config.headless
-            )
-            self._browser.on("disconnected", self._on_browser_disconnected)
-            self._context = await self._browser.new_context(
-                accept_downloads=False,
-                viewport={
-                    "width": self.config.viewport_width,
-                    "height": self.config.viewport_height,
-                },
-            )
-            self._context.set_default_timeout(self.config.default_timeout_ms)
-            self._context.set_default_navigation_timeout(
-                self.config.navigation_timeout_ms
-            )
-            self._page = await self._context.new_page()
+            async with asyncio.timeout(self.config.startup_timeout_ms / 1_000):
+                self._driver_start = asyncio.create_task(async_playwright().start())
+                await self._resolve_driver_start()
+                assert self._playwright is not None
+                self._browser = await self._playwright.chromium.launch(
+                    headless=self.config.headless
+                )
+                self._browser.on("disconnected", self._on_browser_disconnected)
+                self._context = await self._browser.new_context(
+                    accept_downloads=False,
+                    viewport={
+                        "width": self.config.viewport_width,
+                        "height": self.config.viewport_height,
+                    },
+                )
+                self._context.set_default_timeout(self.config.default_timeout_ms)
+                self._context.set_default_navigation_timeout(
+                    self.config.navigation_timeout_ms
+                )
+                self._page = await self._context.new_page()
             self._state = BrowserRuntimeState.READY
             logger.info("Browser runtime ready")
         except asyncio.CancelledError:
-            cleanup_task = asyncio.create_task(self._cleanup_resources())
-            await asyncio.shield(cleanup_task)
-            self._state = BrowserRuntimeState.STOPPED
+            await self._finish_cleanup()
             raise
         except Exception as exc:
-            await self._cleanup_resources()
-            self._state = BrowserRuntimeState.STOPPED
+            await self._finish_cleanup()
             error = BrowserRuntimeError(
                 code=BrowserRuntimeErrorCode.BROWSER_START_FAILED,
                 operation="start",
@@ -187,7 +200,7 @@ class BrowserRuntime:
                 recoverable=True,
                 cause=exc,
             )
-            logger.error("Browser runtime start failed", exc_info=True)
+            logger.error("Browser runtime start failed (%s)", type(exc).__name__)
             raise error from exc
 
     async def close(self) -> None:
@@ -197,31 +210,12 @@ class BrowserRuntime:
             BrowserRuntimeError: If an unexpected cleanup operation fails.
             asyncio.CancelledError: If the calling task is cancelled.
         """
-        async with self._lifecycle_lock:
+        async with self._lifecycle_lock, self._action_lock:
             if self._state is BrowserRuntimeState.STOPPED and not self._has_resources:
                 return
-            self._state = BrowserRuntimeState.CLOSING
             logger.info("Closing browser runtime")
-            async with self._action_lock:
-                try:
-                    cleanup_error = await self._cleanup_resources()
-                except asyncio.CancelledError:
-                    cleanup_task = asyncio.create_task(self._cleanup_resources())
-                    await asyncio.shield(cleanup_task)
-                    self._state = BrowserRuntimeState.STOPPED
-                    raise
-            self._state = BrowserRuntimeState.STOPPED
+            await self._stop_locked("close")
             logger.info("Browser runtime closed")
-            if cleanup_error is not None:
-                raise BrowserRuntimeError(
-                    code=BrowserRuntimeErrorCode.TOOL_EXECUTION_ERROR,
-                    operation="close",
-                    message=(
-                        "an unexpected error occurred while closing browser resources"
-                    ),
-                    recoverable=True,
-                    cause=cleanup_error,
-                ) from cleanup_error
 
     async def restart(self) -> None:
         """Discard all current state and start a fresh Chromium session.
@@ -231,28 +225,46 @@ class BrowserRuntime:
             asyncio.CancelledError: If the calling task is cancelled.
         """
         logger.info("Restarting browser runtime")
-        async with self._lifecycle_lock:
-            self._state = BrowserRuntimeState.CLOSING
-            async with self._action_lock:
-                try:
-                    cleanup_error = await self._cleanup_resources()
-                except asyncio.CancelledError:
-                    cleanup_task = asyncio.create_task(self._cleanup_resources())
-                    await asyncio.shield(cleanup_task)
-                    self._state = BrowserRuntimeState.STOPPED
-                    raise
-            self._state = BrowserRuntimeState.STOPPED
-            if cleanup_error is not None:
-                raise BrowserRuntimeError(
-                    code=BrowserRuntimeErrorCode.TOOL_EXECUTION_ERROR,
-                    operation="restart",
-                    message=(
-                        "an unexpected error occurred while cleaning up for restart"
-                    ),
-                    recoverable=True,
-                    cause=cleanup_error,
-                ) from cleanup_error
+        async with self._lifecycle_lock, self._action_lock:
+            await self._stop_locked("restart")
             await self._start_locked()
+
+    async def _stop_locked(self, operation: str) -> None:
+        error = await self._finish_cleanup()
+        if error is not None:
+            raise BrowserRuntimeError(
+                code=(
+                    BrowserRuntimeErrorCode.BROWSER_START_FAILED
+                    if operation == "start"
+                    else BrowserRuntimeErrorCode.TOOL_EXECUTION_ERROR
+                ),
+                operation=operation,
+                message="could not cleanly close browser resources",
+                recoverable=True,
+                cause=error,
+            ) from error
+
+    async def _finish_cleanup(self) -> Exception | None:
+        self._state = BrowserRuntimeState.CLOSING
+        cleanup = asyncio.create_task(self._cleanup_resources())
+        cancelled = False
+        try:
+            # Hold both locks until the one cleanup task completes, even on re-cancel.
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    cancelled = True
+            error = cleanup.result()
+        finally:
+            self._state = (
+                BrowserRuntimeState.BROKEN
+                if self._has_resources
+                else BrowserRuntimeState.STOPPED
+            )
+        if cancelled:
+            raise asyncio.CancelledError
+        return error
 
     async def navigate(self, url: str) -> NavigationResult:
         """Navigate the active page to an HTTP(S) URL.
@@ -370,10 +382,14 @@ class BrowserRuntime:
             page = self._require_page("go_back")
             previous_url = page.url
             try:
+                async with asyncio.timeout(self.config.default_timeout_ms / 1_000):
+                    same_origin_history = await page.evaluate(
+                        "window.navigation?.canGoBack === true"
+                    )
                 response = await page.go_back(
                     wait_until="load", timeout=self.config.navigation_timeout_ms
                 )
-            except PlaywrightTimeoutError as exc:
+            except (PlaywrightTimeoutError, TimeoutError) as exc:
                 raise BrowserRuntimeError(
                     code=BrowserRuntimeErrorCode.NAVIGATION_TIMEOUT,
                     operation="go_back",
@@ -390,7 +406,11 @@ class BrowserRuntime:
                 ) from exc
             except Exception as exc:
                 raise self._unexpected_error("go_back", exc) from exc
-            if response is None and page.url == previous_url:
+            if (
+                response is None
+                and page.url == previous_url
+                and not same_origin_history
+            ):
                 return None
             return self._navigation_result(page.url, response, page.url)
 
@@ -549,50 +569,89 @@ class BrowserRuntime:
                 self._context,
                 self._browser,
                 self._playwright,
+                self._driver_start,
+                self._driver_stop,
             )
         )
 
-    async def _cleanup_resources(self) -> BaseException | None:
-        first_unexpected_error: BaseException | None = None
+    async def _cleanup_resources(self) -> Exception | None:
+        first_error: Exception | None = None
 
         page = self._page
         if page is not None:
             error = await self._close_resource("page", page.close)
-            self._page = None
-            first_unexpected_error = first_unexpected_error or error
+            if error is None:
+                self._page = None
+            first_error = first_error or error
 
         context = self._context
         if context is not None:
             error = await self._close_resource("context", context.close)
-            self._context = None
-            first_unexpected_error = first_unexpected_error or error
+            if error is None:
+                self._page = self._context = None
+            first_error = first_error or error
 
         browser = self._browser
         if browser is not None:
             error = await self._close_resource("browser", browser.close)
-            self._browser = None
-            first_unexpected_error = first_unexpected_error or error
+            if error is None:
+                self._page = self._context = self._browser = None
+            first_error = first_error or error
 
-        playwright = self._playwright
-        if playwright is not None:
-            error = await self._close_resource("playwright", playwright.stop)
-            self._playwright = None
-            first_unexpected_error = first_unexpected_error or error
+        if self._driver_start is not None:
+            error = await self._close_resource(
+                "playwright startup", self._resolve_driver_start
+            )
+            first_error = first_error or error
 
-        return first_unexpected_error
+        if self._playwright is not None:
+            error = await self._close_resource("playwright", self._stop_driver)
+            if error is None:
+                self._page = self._context = self._browser = self._playwright = None
+            first_error = first_error or error
 
-    @staticmethod
-    async def _close_resource(
-        name: str, close: Callable[[], Awaitable[None]]
-    ) -> BaseException | None:
+        return first_error
+
+    async def _resolve_driver_start(self) -> None:
+        task = self._driver_start
+        assert task is not None
         try:
-            await close()
-        except PlaywrightError:
-            logger.debug("Playwright resource was already unavailable: %s", name)
-        except asyncio.CancelledError:
+            self._playwright = await asyncio.shield(task)
+        except Exception:
+            self._driver_start = None
             raise
+        # A cancelled waiter may race a successfully completed task. Keep it
+        # until a waiter has actually acquired the resulting driver handle.
+        self._driver_start = None
+
+    async def _stop_driver(self) -> None:
+        if self._driver_stop is None:
+            assert self._playwright is not None
+            self._driver_stop = asyncio.create_task(self._playwright.stop())
+        task = self._driver_stop
+        try:
+            await asyncio.shield(task)
+        except Exception:
+            self._driver_stop = None
+            raise
+        self._driver_stop = None
+
+    async def _close_resource(
+        self, name: str, close: Callable[[], Awaitable[None]]
+    ) -> Exception | None:
+        try:
+            async with asyncio.timeout(self.config.default_timeout_ms / 1_000):
+                await close()
         except Exception as exc:
-            logger.exception("Unexpected error while closing %s", name)
+            if isinstance(exc, PlaywrightError) and (
+                exc.name == "TargetClosedError"
+                or type(exc).__name__ == "TargetClosedError"
+            ):
+                logger.debug("Browser resource already closed: %s", name)
+                return None
+            logger.error(
+                "Browser resource close failed: %s (%s)", name, type(exc).__name__
+            )
             return exc
         return None
 
@@ -693,9 +752,23 @@ class BrowserRuntime:
                 cause=cause,
             )
         try:
-            count = await locator.count()
-        except PlaywrightError:
-            count = 1
+            async with asyncio.timeout(self.config.default_timeout_ms / 1_000):
+                count = await locator.count()
+        except TimeoutError as exc:
+            return BrowserRuntimeError(
+                code=BrowserRuntimeErrorCode.TOOL_EXECUTION_ERROR,
+                operation=operation,
+                message="element verification timed out",
+                recoverable=True,
+                cause=exc,
+            )
+        except PlaywrightError as exc:
+            return self._playwright_operation_error(
+                operation=operation,
+                fallback_code=BrowserRuntimeErrorCode.TOOL_EXECUTION_ERROR,
+                message="could not verify element after timeout",
+                cause=exc,
+            )
         if count == 0:
             code = BrowserRuntimeErrorCode.ELEMENT_NOT_FOUND
             message = "element was not found before the timeout"
@@ -780,7 +853,11 @@ class BrowserRuntime:
 
     @staticmethod
     def _unexpected_error(operation: str, cause: Exception) -> BrowserRuntimeError:
-        logger.error("Unexpected browser runtime error in %s", operation, exc_info=True)
+        logger.error(
+            "Unexpected browser runtime error in %s (%s)",
+            operation,
+            type(cause).__name__,
+        )
         return BrowserRuntimeError(
             code=BrowserRuntimeErrorCode.TOOL_EXECUTION_ERROR,
             operation=operation,

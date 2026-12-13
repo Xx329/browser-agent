@@ -127,6 +127,38 @@ async def test_it_08_back_navigation(
 
 
 @pytest.mark.asyncio
+async def test_back_with_same_url(
+    runtime: BrowserRuntime, browser_test_server: str
+) -> None:
+    url = f"{browser_test_server}/index.html"
+    await runtime.navigate(url)
+    assert runtime._page is not None
+    await runtime._page.evaluate("history.pushState({step: 2}, '', location.href)")
+
+    result = await runtime.go_back()
+
+    assert result is not None
+    assert result.final_url == url
+    assert await runtime._page.evaluate("history.state") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["close", "restart"])
+async def test_cancel_lifecycle_during_active_action(
+    runtime: BrowserRuntime, method: str
+) -> None:
+    async with runtime._action_lock:
+        lifecycle = asyncio.create_task(getattr(runtime, method)())
+        await asyncio.sleep(0)
+        lifecycle.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await lifecycle
+
+    assert runtime._state is BrowserRuntimeState.READY
+    assert runtime.is_ready
+
+
+@pytest.mark.asyncio
 async def test_it_09_missing_element(
     runtime: BrowserRuntime, browser_test_server: str
 ) -> None:
