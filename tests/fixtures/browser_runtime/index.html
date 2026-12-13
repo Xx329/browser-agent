@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Browser Runtime Test</title>
+    <style>
+      body { font-family: sans-serif; margin: 24px; }
+      #scroll-space { height: 2400px; }
+    </style>
+  </head>
+  <body>
+    <h1>Browser Runtime Test Page</h1>
+    <button id="test-button" type="button">Click me</button>
+    <button id="disabled-button" type="button" disabled>Disabled</button>
+    <input id="test-input" aria-label="Test input">
+    <select id="test-select" aria-label="Test select">
+      <option value="alpha">Alpha</option>
+      <option value="beta">Beta</option>
+    </select>
+    <div id="click-result">not clicked</div>
+    <a id="page2-link" href="page2.html">Open page two</a>
+    <div id="delayed-container"></div>
+    <div id="scroll-space"></div>
+    <div id="bottom-marker">bottom</div>
+    <script>
+      document.querySelector("#test-button").addEventListener("click", () => {
+        document.querySelector("#click-result").textContent = "clicked";
+      });
+      window.setTimeout(() => {
+        const delayed = document.createElement("div");
+        delayed.id = "delayed-element";
+        delayed.textContent = "ready";
+        document.querySelector("#delayed-container").appendChild(delayed);
+      }, 200);
+    </script>
+  </body>
+</html>
