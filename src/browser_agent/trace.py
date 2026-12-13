@@ -1,12 +1,15 @@
 """M06 structured execution trace with form-value redaction."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from browser_agent.browser_tools import ActionResult, ActionType, BrowserAction
+
+TraceListener = Callable[[dict[str, object]], None]
 
 
 @dataclass(slots=True)
@@ -15,17 +18,19 @@ class TaskTrace:
 
     task_id: str
     events: list[dict[str, object]] = field(default_factory=list)
+    listener: TraceListener | None = field(default=None, repr=False)
 
     def record(self, kind: str, **details: object) -> None:
         """Append a structured event with a UTC timestamp."""
-        self.events.append(
-            {
-                "timestamp": datetime.now(UTC).isoformat(),
-                "task_id": self.task_id,
-                "event": kind,
-                **details,
-            }
-        )
+        event = {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "task_id": self.task_id,
+            "event": kind,
+            **details,
+        }
+        self.events.append(event)
+        if self.listener is not None:
+            self.listener(event)
 
     def action(self, action: BrowserAction, result: ActionResult) -> None:
         """Record a browser action and result without storing typed form values."""

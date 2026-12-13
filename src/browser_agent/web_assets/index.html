@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>巡页 · 浏览器智能体</title>
+    <link rel="stylesheet" href="/assets/workbench.css">
+    <script src="/assets/workbench.js" defer></script>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="巡页首页">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span><strong>巡页</strong><small>浏览器智能体</small></span>
+        </a>
+        <nav class="navigation" aria-label="工作区导航">
+          <button class="nav-item active" type="button" id="workspace-nav" aria-current="page">
+            <span class="icon icon-grid" aria-hidden="true"></span>工作台
+          </button>
+          <button class="nav-item" type="button" id="history-nav">
+            <span class="icon icon-history" aria-hidden="true"></span>任务记录
+          </button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="example-shortcut">
+            <span class="example-icon" aria-hidden="true">↗</span>
+            <div>
+              <p>查找招生截止日期</p>
+              <small>用内置示例体验完整流程</small>
+            </div>
+            <button id="load-demo" type="button">载入示例<span aria-hidden="true"> →</span></button>
+          </div>
+          <div class="sidebar-status"><span class="status-dot"></span>本地工作区</div>
+        </div>
+      </aside>
+
+      <div class="app-body">
+        <header class="topbar">
+          <div class="breadcrumb"><span>巡页</span><span aria-hidden="true">/</span><strong>工作台</strong></div>
+          <button type="button" class="help-button" id="help-nav">
+            <span aria-hidden="true">?</span> 使用说明
+          </button>
+        </header>
+        <main class="workspace" id="workspace">
+          <section class="intro" aria-labelledby="workspace-title">
+            <div>
+              <h1 id="workspace-title">浏览任务</h1>
+              <p>交给巡页一个网页任务，查看它如何找到答案。</p>
+            </div>
+            <div class="mode-switch" role="group" aria-label="任务模式">
+              <button type="button" data-mode="demo" aria-pressed="true">示例任务</button>
+              <button type="button" data-mode="live" aria-pressed="false">自定义任务</button>
+            </div>
+          </section>
+
+          <form id="task-form" class="composer">
+            <div class="composer-fields">
+              <label for="goal">任务目标</label>
+              <textarea id="goal" name="goal" maxlength="1200" rows="2" required readonly>找出栖山设计学院 2027 年秋季研究生申请的截止时间，并给出招生简章原文。</textarea>
+              <div class="address-field">
+                <span class="icon icon-link" aria-hidden="true"></span>
+                <label for="entry-url">起始网址</label>
+                <input id="entry-url" name="url" type="url" maxlength="2048" required readonly placeholder="https://">
+              </div>
+            </div>
+            <div class="composer-bottom">
+              <p id="mode-note"><span class="status-dot"></span>示例无需模型密钥</p>
+              <div class="form-actions">
+                <button id="stop-task" class="secondary-button" type="button" hidden>停止任务</button>
+                <button id="run-task" class="primary-button" type="submit">
+                  <span class="play-icon" aria-hidden="true"></span><span id="run-label">运行示例</span>
+                </button>
+              </div>
+            </div>
+            <p id="form-error" class="form-error" role="alert" hidden></p>
+          </form>
+
+          <div class="inspection-grid">
+            <section class="panel browser-panel" aria-labelledby="browser-title">
+              <div class="panel-header">
+                <h2 id="browser-title"><span class="icon icon-window" aria-hidden="true"></span>网页预览</h2>
+                <span class="preview-label" id="preview-kind">示例站点</span>
+              </div>
+              <div class="browser-frame">
+                <div class="browser-toolbar">
+                  <div class="browser-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+                  <div class="browser-address">
+                    <span class="icon icon-globe" aria-hidden="true"></span>
+                    <span id="browser-address">栖山设计学院 · 招生首页</span>
+                  </div>
+                  <a id="open-page" class="toolbar-link" href="/demo/admissions" target="_blank" rel="noreferrer" title="在新标签页打开" aria-label="在新标签页打开">↗</a>
+                </div>
+                <div class="browser-content">
+                  <iframe id="demo-preview" src="/demo/admissions" title="栖山设计学院示例页面" sandbox tabindex="-1"></iframe>
+                  <img id="page-preview" alt="最近一次网页观察的截图" hidden>
+                  <div id="browser-empty" class="browser-empty" hidden>
+                    <span class="empty-window icon icon-window" aria-hidden="true"></span>
+                    <p id="browser-empty-label">浏览器启动后，页面预览会显示在这里。</p>
+                  </div>
+                </div>
+              </div>
+              <div class="browser-footer"><span id="page-caption">栖山设计学院 · 招生首页</span><span id="page-indicator">等待任务</span></div>
+            </section>
+
+            <section class="panel activity-panel" aria-labelledby="activity-title">
+              <div class="panel-header">
+                <h2 id="activity-title"><span class="icon icon-list" aria-hidden="true"></span>任务详情</h2>
+                <span class="task-status" id="task-status" data-status="idle"><i></i>待运行</span>
+              </div>
+              <div class="detail-tabs" role="tablist" aria-label="任务详情">
+                <button id="tab-log" type="button" role="tab" aria-controls="panel-log" aria-selected="true">执行记录</button>
+                <button id="tab-result" type="button" role="tab" aria-controls="panel-result" aria-selected="false" tabindex="-1">任务结果</button>
+              </div>
+              <div class="detail-body" id="panel-log" role="tabpanel" aria-labelledby="tab-log">
+                <p id="timeline-caption" class="detail-caption">示例任务将执行以下步骤</p>
+                <ol id="timeline" class="timeline">
+                  <li><span class="timeline-mark"></span><div><strong>打开学院招生首页</strong><small>读取页面内容和招生入口</small></div></li>
+                  <li><span class="timeline-mark"></span><div><strong>查阅研究生招生简章</strong><small>找到 2027 年秋季申请时间</small></div></li>
+                  <li><span class="timeline-mark"></span><div><strong>核对原文并返回结果</strong><small>保留日期和来源链接</small></div></li>
+                </ol>
+                <p id="timeline-empty" class="detail-empty" hidden>运行任务后，这里会显示每一步浏览操作。</p>
+              </div>
+              <div class="detail-body result-body" id="panel-result" role="tabpanel" aria-labelledby="tab-result" hidden>
+                <p id="result-empty" class="detail-empty">任务完成后，答案和网页原文会显示在这里。</p>
+                <div id="result-content" hidden>
+                  <div class="answer-card">
+                    <div class="answer-heading"><span>验证结果</span><button id="copy-answer" type="button" class="text-button">复制</button></div>
+                    <p id="answer"></p>
+                  </div>
+                  <h3>网页证据</h3>
+                  <div id="sources"></div>
+                </div>
+              </div>
+              <p class="sr-only" id="status-announcement" role="status"></p>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+    <dialog id="help-dialog" class="dialog" aria-labelledby="help-title">
+      <div class="dialog-heading"><h2 id="help-title">使用说明</h2><form method="dialog"><button type="submit" aria-label="关闭">×</button></form></div>
+      <ol class="help-list">
+        <li><strong>运行示例</strong><p>点击「运行示例」，巡页会打开内置招生网站并查找截止时间。</p></li>
+        <li><strong>查看过程</strong><p>网页预览显示最近一次浏览截图，执行记录会标出打开网页和读取内容的步骤。</p></li>
+        <li><strong>发起自己的任务</strong><p>切换到「自定义任务」，填写网址和目标。自定义任务使用启动服务时配置的模型。</p></li>
+      </ol>
+    </dialog>
+    <dialog id="history-dialog" class="dialog" aria-labelledby="history-title">
+      <div class="dialog-heading"><h2 id="history-title">任务记录</h2><form method="dialog"><button type="submit" aria-label="关闭">×</button></form></div>
+      <div id="history-list" class="history-list"></div>
+    </dialog>
+  </body>
+</html>

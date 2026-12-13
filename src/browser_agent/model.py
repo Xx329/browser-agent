@@ -1,7 +1,10 @@
 """OpenAI-compatible JSON decision model."""
 
+from __future__ import annotations
+
 import asyncio
 import json
+import os
 from dataclasses import asdict
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -10,6 +13,22 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from browser_agent.agent import CompletionClaim, ModelError, ModelTurn
 from browser_agent.browser_tools import ActionType, BrowserAction
 from browser_agent.task_state import TaskState
+
+
+def model_from_environment(name: str | None = None) -> OpenAICompatibleModel:
+    """Build the common CLI and workbench model configuration."""
+    configured = name or os.environ.get("BROWSER_AGENT_MODEL")
+    api_key = os.environ.get("BROWSER_AGENT_API_KEY") or os.environ.get(
+        "OPENAI_API_KEY"
+    )
+    if not configured or not api_key:
+        raise ValueError("set BROWSER_AGENT_MODEL and BROWSER_AGENT_API_KEY")
+    return OpenAICompatibleModel(
+        configured,
+        api_key,
+        base_url=os.environ.get("BROWSER_AGENT_API_BASE", "https://api.openai.com/v1"),
+    )
+
 
 _DECISION_INSTRUCTIONS = """
 You are the decision model for a browser task. Follow the user's goal.

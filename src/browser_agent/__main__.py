@@ -3,39 +3,26 @@
 import argparse
 import asyncio
 import json
-import os
 from pathlib import Path
 
 from browser_agent.agent import AgentRuntime, CompletionClaim, verify_visible_answer
 from browser_agent.evaluation import run_benchmark
-from browser_agent.model import OpenAICompatibleModel
+from browser_agent.model import model_from_environment
 from browser_agent.task_state import TaskLimits, TaskRequest, TaskState, TaskStatus
-
-
-def _model(name: str | None) -> OpenAICompatibleModel:
-    configured = name or os.environ.get("BROWSER_AGENT_MODEL")
-    api_key = os.environ.get("BROWSER_AGENT_API_KEY") or os.environ.get(
-        "OPENAI_API_KEY"
-    )
-    if not configured or not api_key:
-        raise ValueError("set BROWSER_AGENT_MODEL and BROWSER_AGENT_API_KEY")
-    return OpenAICompatibleModel(
-        configured,
-        api_key,
-        base_url=os.environ.get("BROWSER_AGENT_API_BASE", "https://api.openai.com/v1"),
-    )
 
 
 async def _run(args: argparse.Namespace) -> int:
     if args.command == "evaluate":
-        report = await run_benchmark(_model(args.model) if args.live_model else None)
+        report = await run_benchmark(
+            model_from_environment(args.model) if args.live_model else None
+        )
         output = json.dumps(report, indent=2, ensure_ascii=False)
         if args.output:
             args.output.write_text(output + "\n", encoding="utf-8")
         print(output)
         return 0 if report["successes"] == report["tasks"] else 1
 
-    runner = AgentRuntime(_model(args.model))
+    runner = AgentRuntime(model_from_environment(args.model))
 
     def verify(claim: CompletionClaim, state: TaskState) -> bool:
         return (
@@ -94,8 +81,15 @@ def main() -> int:
     evaluate.add_argument("--live-model", action="store_true")
     evaluate.add_argument("--model")
     evaluate.add_argument("--output", type=Path)
+    web = commands.add_parser("web", help="open the local Chinese workbench")
+    web.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     try:
+        if args.command == "web":
+            from browser_agent.workbench import serve
+
+            serve(args.port)
+            return 0
         return asyncio.run(_run(args))
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
