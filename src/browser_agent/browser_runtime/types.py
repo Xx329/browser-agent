@@ -22,3 +22,24 @@ class NavigationResult:
     final_url: str
     status_code: int | None
 
+
+@dataclass(frozen=True, slots=True)
+class BrowserElementSnapshot:
+    """Describe one rendered control using plain DOM and ARIA metadata."""
+
+    tag: str
+    role: str
+    label: str
+    dom_id: str | None
+    disabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserPageSnapshot:
+    """Hold browser data captured from a single main-frame document read."""
+
+    url: str
+    title: str
+    visible_text: str
+    interactive_elements: tuple[BrowserElementSnapshot, ...]
+

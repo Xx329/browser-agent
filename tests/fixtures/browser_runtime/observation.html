@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Observation Fixture</title>
+  </head>
+  <body>
+    <h1>Visible observation text</h1>
+    <p id="status">Before click</p>
+    <button id="update" type="button">Update page</button>
+    <label for="search">Search label</label>
+    <input type="search" id="search">
+    <div id="checkout-label">Checkout label</div>
+    <div id="checkout" role="button" aria-labelledby="checkout-label"
+         aria-label="Secondary label" aria-disabled="true">Checkout</div>
+    <fieldset disabled>
+      <label><input id="agree" type="checkbox"> Agree</label>
+    </fieldset>
+    <select id="choices" aria-label="Choices" multiple>
+      <option>First choice</option>
+      <option>Second choice</option>
+    </select>
+    <a id="next-page" href="page2.html">Next page</a>
+    <button id="display-hidden" hidden>Hidden observation text</button>
+    <button id="visibility-hidden" style="visibility:hidden">Hidden by visibility</button>
+    <button id="opacity-hidden" style="opacity:0">Transparent control</button>
+    <input id="hidden-value" type="hidden" value="hidden input value">
+    <div inert><button id="inert-button">Inert control</button></div>
+    <iframe title="Child document" srcdoc="<button id='in-frame'>Frame control</button>"></iframe>
+    <div id="overflow"></div>
+    <script>
+      document.querySelector("#update").addEventListener("click", () => {
+        document.querySelector("#status").textContent = "After click";
+      });
+      if (location.search === "?unicode") {
+        document.body.textContent = "A😀B";
+      }
+      if (location.search === "?large") {
+        const overflow = document.querySelector("#overflow");
+        overflow.textContent = "x".repeat(13000);
+        for (let i = 0; i < 110; i++) {
+          const button = document.createElement("button");
+          button.id = "extra-" + i;
+          button.textContent = "Extra button " + i;
+          overflow.append(button);
+        }
+      }
+    </script>
+  </body>
+</html>
