@@ -6,3 +6,8 @@ build/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+/.env
+/.env.*
+/dist/
+/benchmark.json
+/trace.jsonl

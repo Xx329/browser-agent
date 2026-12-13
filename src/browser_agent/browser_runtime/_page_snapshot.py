@@ -72,6 +72,8 @@ READ_PAGE_SNAPSHOT = r"""
         if (!explicitRole && isListbox) {
             role = "listbox";
         }
+        const href = tag === "a" && /^https?:\/\//i.test(element.href)
+            ? element.href : null;
         elements.push({
             tag,
             role,
@@ -79,6 +81,10 @@ READ_PAGE_SNAPSHOT = r"""
             dom_id: element.id && element.id.length <= 200 ? element.id : null,
             disabled: element.matches(":disabled")
                 || element.closest("[aria-disabled='true']") !== null,
+            href,
+            input_type: tag === "input" ? element.type : null,
+            submits_form: Boolean(element.form)
+                && ["submit", "image"].includes(element.type),
         });
         if (elements.length === maxElements) {
             break;

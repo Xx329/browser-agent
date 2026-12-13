@@ -1427,33 +1427,9 @@ Next Module
 
 # 19. 当前阶段
 
-当前项目状态：
-
-```text
-MASTER_SPEC v0.1
-```
-
-当前尚未开始正式代码实现。
-
-下一阶段：
-
-```text
-ADR-001
-Browser Engine Selection
-↓
-M01
-Browser Runtime Specification
-↓
-M01 Implementation
-```
-
-首个核心技术里程碑：
-
-> 系统能够通过统一 Browser Runtime API 稳定启动 Chromium、打开网页、读取状态、点击元素、输入文本、处理 Timeout，并在异常情况下正确返回 Structured Error。
-
-在 M01 通过完整 Acceptance Test 之前：
-
-> 不开始 Agent Runtime 开发。
+实现进度、人工验收和合并记录以 GitHub 的 Issue 和 Pull Request 为准。
+本地运行方法和代码入口见 [README](../README.md)。
+M01 的验收和负责人确认流程见 [Browser Runtime 规范](modules/M01-browser-runtime.md)。
 
 ---
 
