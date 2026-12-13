@@ -14,8 +14,9 @@
 | `screenshot_reference` | `None` in this implementation |
 | `timestamp` | Timezone-aware UTC time assigned after the document read |
 
-Each interactive element has a tag, role, label, optional DOM ID, and disabled
-state. Labels use common ARIA and HTML labeling mechanisms. Roles and labels
+Each interactive element has a tag, role, label, optional DOM ID, disabled
+state, and applicable link or form metadata. Labels use common ARIA and HTML
+labeling mechanisms. Roles and labels
 are a practical DOM summary. They do not represent a complete accessibility
 tree. Controls below the viewport can appear in the observation. The read
 excludes iframe and shadow-root controls and does not inspect live form values,

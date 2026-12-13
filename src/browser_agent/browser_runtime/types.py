@@ -32,6 +32,9 @@ class BrowserElementSnapshot:
     label: str
     dom_id: str | None
     disabled: bool
+    href: str | None = None
+    input_type: str | None = None
+    submits_form: bool = False
 
 
 @dataclass(frozen=True, slots=True)

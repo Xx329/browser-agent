@@ -213,6 +213,7 @@ default_timeout_ms: int
 navigation_timeout_ms: int
 viewport_width: int
 viewport_height: int
+startup_timeout_ms: int
 ```
 
 建议默认值：
@@ -223,6 +224,7 @@ default_timeout_ms = 10_000
 navigation_timeout_ms = 30_000
 viewport_width = 1440
 viewport_height = 900
+startup_timeout_ms = 30_000
 ```
 
 所有值必须校验：
