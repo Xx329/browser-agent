@@ -10,9 +10,9 @@ from urllib.parse import urlsplit
 
 from browser_agent.browser_runtime import BrowserRuntime, BrowserRuntimeError
 from browser_agent.browser_tools import ActionType, BrowserAction, BrowserToolLayer
-from browser_agent.observation import ObservationLayer
-from browser_agent.task_state import TaskRequest, TaskState, TaskStatus
-from browser_agent.trace import TaskTrace, trace_url
+from browser_agent.observation import ObservationLayer, PageObservation
+from browser_agent.task_state import EvidenceSource, TaskRequest, TaskState, TaskStatus
+from browser_agent.trace import TaskTrace, TraceListener, trace_url
 
 _CONTROL_ID = re.compile(r"#[A-Za-z_][A-Za-z0-9_-]*")
 _INTERACTIVE_ACTIONS = {ActionType.CLICK, ActionType.TYPE, ActionType.SELECT}
@@ -50,6 +50,7 @@ class ModelError(RuntimeError):
 
 
 CompletionVerifier = Callable[[CompletionClaim, TaskState], bool]
+PageListener = Callable[[PageObservation, bytes | None], None]
 
 
 def verify_visible_answer(claim: CompletionClaim, state: TaskState) -> bool:
@@ -97,6 +98,8 @@ class AgentRuntime:
         request: TaskRequest,
         *,
         verify: CompletionVerifier = verify_visible_answer,
+        on_event: TraceListener | None = None,
+        on_page: PageListener | None = None,
     ) -> TaskResult:
         """Execute the task and record terminal status and failure details."""
         state = TaskState(
@@ -105,7 +108,7 @@ class AgentRuntime:
             authorized_urls=(request.start_url, *request.additional_origins),
             test_interaction_allowed=request.trusted_test_site,
         )
-        trace = TaskTrace(state.task_id)
+        trace = TaskTrace(state.task_id, listener=on_event)
         started = perf_counter()
         state.task_status = TaskStatus.RUNNING
         trace.record("task_started", max_steps=state.max_steps)
@@ -116,7 +119,9 @@ class AgentRuntime:
             else:
                 async with asyncio.timeout(request.limits.max_task_time):
                     async with self._runtime_factory() as runtime:
-                        await self._run_browser(request, runtime, state, trace, verify)
+                        await self._run_browser(
+                            request, runtime, state, trace, verify, on_page
+                        )
         except BrowserRuntimeError as exc:
             _fail(state, exc.code.value)
         except TimeoutError:
@@ -146,6 +151,7 @@ class AgentRuntime:
         state: TaskState,
         trace: TaskTrace,
         verify: CompletionVerifier,
+        on_page: PageListener | None,
     ) -> None:
         tools = BrowserToolLayer(runtime)
         observations = ObservationLayer(runtime)
@@ -191,6 +197,13 @@ class AgentRuntime:
                 _fail(state, "UNSAFE_ACTION", TaskStatus.UNSAFE)
                 return
             state.record_observation(observation)
+            if on_page is not None:
+                screenshot = None
+                try:
+                    screenshot = await runtime.screenshot()
+                except BrowserRuntimeError:
+                    trace.record("preview_unavailable")
+                on_page(observation, screenshot)
             trace.record(
                 "observation",
                 url=trace_url(observation.url),
@@ -222,6 +235,7 @@ class AgentRuntime:
                 state.model_declared_completion = True
                 if verify(turn.decision, state):
                     state.answer = turn.decision.answer
+                    state.sources = _find_sources(turn.decision, state)
                     state.task_status = TaskStatus.COMPLETED
                 else:
                     _fail(state, "PAGE_STATE_MISMATCH")
@@ -236,10 +250,27 @@ def _normalize(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+def _find_sources(claim: CompletionClaim, state: TaskState) -> list[EvidenceSource]:
+    excerpts = (claim.evidence,) if isinstance(claim.evidence, str) else claim.evidence
+    sources = []
+    for excerpt in excerpts:
+        query = _normalize(excerpt)
+        if not query:
+            continue
+        for page in reversed(state.observation_history):
+            if query in _normalize(page.visible_text):
+                source = EvidenceSource(page.url, page.title, excerpt.strip())
+                if source not in sources:
+                    sources.append(source)
+                break
+    return sources
+
+
 def _fail(state: TaskState, code: str, status: TaskStatus = TaskStatus.FAILED) -> None:
     state.failure_code = code
     state.task_status = status
     state.answer = None
+    state.sources.clear()
 
 
 def _origin(url: str) -> tuple[str, str, int] | None:

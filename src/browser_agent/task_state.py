@@ -52,6 +52,15 @@ class TaskRequest:
     limits: TaskLimits = field(default_factory=TaskLimits)
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceSource:
+    """A verified excerpt and the observed page that contained it."""
+
+    url: str
+    title: str
+    excerpt: str
+
+
 @dataclass(slots=True)
 class TaskState:
     """Keep the browser history and result for one run."""
@@ -71,6 +80,7 @@ class TaskState:
     answer: str | None = None
     failure_code: str | None = None
     model_declared_completion: bool = False
+    sources: list[EvidenceSource] = field(default_factory=list)
 
     @property
     def current_step(self) -> int:
