@@ -24,9 +24,15 @@ from playwright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
 )
 
+from ._page_snapshot import READ_PAGE_SNAPSHOT
 from .config import BrowserRuntimeConfig
 from .errors import BrowserRuntimeError, BrowserRuntimeErrorCode
-from .types import BrowserRuntimeState, NavigationResult
+from .types import (
+    BrowserElementSnapshot,
+    BrowserPageSnapshot,
+    BrowserRuntimeState,
+    NavigationResult,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -470,6 +476,69 @@ class BrowserRuntime:
                 ) from exc
             except Exception as exc:
                 raise self._unexpected_error("screenshot", exc) from exc
+
+    async def capture_page_snapshot(
+        self, *, max_text_characters: int, max_elements: int
+    ) -> BrowserPageSnapshot:
+        """Read the active main-frame document under the runtime's action lock.
+
+        Args:
+            max_text_characters: Positive limit in UTF-16 code units.
+            max_elements: Positive limit on the number of rendered controls.
+
+        Returns:
+            Plain snapshot data from one document evaluation.
+
+        Raises:
+            BrowserRuntimeError: If limits are invalid or the read fails.
+            asyncio.CancelledError: If the calling task is cancelled.
+        """
+        operation = "capture_page_snapshot"
+        for name, limit in (
+            ("max_text_characters", max_text_characters),
+            ("max_elements", max_elements),
+        ):
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+                raise _invalid_argument(operation, f"{name} must be a positive integer")
+
+        async with self._action_lock:
+            page = self._require_page(operation)
+            try:
+                # Page.evaluate does not inherit Playwright's default action timeout.
+                async with asyncio.timeout(self.config.default_timeout_ms / 1_000):
+                    data = await page.evaluate(
+                        READ_PAGE_SNAPSHOT,
+                        {
+                            "maxTextCharacters": max_text_characters,
+                            "maxElements": max_elements,
+                        },
+                    )
+                return BrowserPageSnapshot(
+                    url=data["url"],
+                    title=data["title"],
+                    visible_text=data["visible_text"],
+                    interactive_elements=tuple(
+                        BrowserElementSnapshot(**element)
+                        for element in data["interactive_elements"]
+                    ),
+                )
+            except TimeoutError as exc:
+                raise BrowserRuntimeError(
+                    code=BrowserRuntimeErrorCode.TOOL_EXECUTION_ERROR,
+                    operation=operation,
+                    message="page snapshot timed out",
+                    recoverable=True,
+                    cause=exc,
+                ) from exc
+            except PlaywrightError as exc:
+                raise self._playwright_operation_error(
+                    operation=operation,
+                    fallback_code=BrowserRuntimeErrorCode.TOOL_EXECUTION_ERROR,
+                    message="could not capture page snapshot",
+                    cause=exc,
+                ) from exc
+            except Exception as exc:
+                raise self._unexpected_error(operation, exc) from exc
 
     @property
     def _has_resources(self) -> bool:
